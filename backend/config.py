@@ -30,7 +30,16 @@ def _database_uri():
         # explicit PyMySQL driver for this project.
         if raw.startswith("mysql://"):
             raw = "mysql+pymysql://" + raw[len("mysql://"):]
-        return make_url(raw)
+        url = make_url(raw)
+        # Aiven URIs include ssl-mode=REQUIRED, which PyMySQL doesn't accept as a
+        # query arg. Strip it; TLS is enabled via DB_SSL / engine connect_args.
+        query = dict(url.query)
+        ssl_mode = (query.pop("ssl-mode", None) or query.pop("sslmode", None) or "")
+        if ssl_mode:
+            os.environ.setdefault("DB_SSL", "true")
+        if query != dict(url.query):
+            url = url.set(query=query)
+        return url
 
     return URL.create(
         drivername="mysql+pymysql",
