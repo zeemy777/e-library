@@ -1,43 +1,27 @@
 
-# Import the libraries needed for our database connection.
-from pathlib import Path
+# Quick connectivity check for the configured MySQL database.
 import os
 
-import pymysql
-from dotenv import load_dotenv
+from sqlalchemy import create_engine, text
 
-# Locate and load our backend environment variables.
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+from config import Config
 
-# Retrieve database settings.
-host = os.getenv("DB_HOST", "localhost")
-port = int(os.getenv("DB_PORT", "3306"))
-database = os.getenv("DB_NAME")
-username = os.getenv("DB_USER")
-password = os.getenv("DB_PASSWORD")
 
-# Check that all required settings are available.
-if not all([database, username, password]):
-    print("ERROR: Database configuration is incomplete.")
-    raise SystemExit(1)
+def main():
+    uri = Config.SQLALCHEMY_DATABASE_URI
+    # Avoid printing secrets.
+    safe = uri.set(password="***") if getattr(uri, "password", None) else uri
+    print(f"Connecting to: {safe}")
+    engine = create_engine(uri, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        print("SUCCESS: Python connected to MySQL!")
+    except Exception as error:
+        print("MYSQL CONNECTION FAILED")
+        print(error)
+        raise SystemExit(1)
 
-try:
-    # Attempt to connect Python directly to MySQL.
-    connection = pymysql.connect(
-        host=host,
-        port=port,
-        user=username,
-        password=password,
-        database=database,
-        connect_timeout=5
-    )
 
-    print("SUCCESS: Python connected to MySQL!")
-
-    # Close the connection after the test.
-    connection.close()
-
-except pymysql.MySQLError as error:
-    print("MYSQL CONNECTION FAILED")
-    print(error)
+if __name__ == "__main__":
+    main()
