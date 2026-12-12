@@ -5,21 +5,22 @@ cd /app/backend
 
 PORT="${PORT:-5000}"
 
-# On Docker Compose the database healthcheck guarantees MySQL is up. Hosts that
-# provision MySQL as a separate service (Railway, Render, …) do not, so retry
-# the idempotent seed until the database accepts connections.
-attempt=1
-until python seed_library.py; do
-  if [ "$attempt" -ge 60 ]; then
-    echo "Database not reachable after $attempt attempts" >&2
-    exit 1
-  fi
-  attempt=$((attempt + 1))
-  sleep 5
-done
+# Seed in the background so the web server binds $PORT immediately.
+# Render's health check needs the port open; the seed can take a while on a
+# free instance and may need to wait for an external MySQL service to wake up.
+(
+  attempt=1
+  until python seed_library.py; do
+    echo "Seed attempt ${attempt} failed; retrying in 10s..." >&2
+    attempt=$((attempt + 1))
+    sleep 10
+  done
+  echo "Seed completed."
+) &
 
 exec gunicorn \
   --bind "0.0.0.0:${PORT}" \
   --workers "${WEB_CONCURRENCY:-2}" \
   --threads "${GUNICORN_THREADS:-4}" \
+  --timeout "${GUNICORN_TIMEOUT:-120}" \
   run:app
