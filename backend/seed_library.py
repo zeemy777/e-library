@@ -176,6 +176,7 @@ def main():
         ensure_resource_columns()
         seed_users()
         categories = seed_categories()
+        db.session.commit()
 
         catalogue = {
             item["slug"]: ("book", item)
@@ -233,38 +234,46 @@ def main():
         added = 0
         updated = 0
 
-        for kind, item in catalogue.values():
-            # Slug is the stable key. Titles are only a fallback for rows
-            # created before slugs existed.
-            resource = Resource.query.filter_by(
-                slug=item["slug"]
-            ).first()
-
-            if not resource:
-                # Only rows created before slugs existed may be matched by
-                # title. Never hijack an admin-created resource that already
-                # has its own identity.
+        with db.session.no_autoflush:
+            items = list(catalogue.values())
+            for index, (kind, item) in enumerate(items, start=1):
+                # Slug is the stable key. Titles are only a fallback for rows
+                # created before slugs existed.
                 resource = Resource.query.filter_by(
-                    title=item["title"],
-                    slug=None
+                    slug=item["slug"]
                 ).first()
 
-            if not resource:
-                resource = Resource(
-                    title=item["title"],
-                    resource_type=kind,
-                    category=categories[item["category"]],
-                    is_published=True
-                )
-                db.session.add(resource)
-                added += 1
-            else:
-                updated += 1
+                if not resource:
+                    # Only rows created before slugs existed may be matched by
+                    # title. Never hijack an admin-created resource that already
+                    # has its own identity.
+                    resource = Resource.query.filter_by(
+                        title=item["title"],
+                        slug=None
+                    ).first()
 
-            if kind == "book":
-                apply_book(resource, item, categories)
-            else:
-                apply_video(resource, item, categories)
+                if not resource:
+                    resource = Resource(
+                        title=item["title"],
+                        resource_type=kind,
+                        category=categories[item["category"]],
+                        is_published=True
+                    )
+                    db.session.add(resource)
+                    added += 1
+                else:
+                    updated += 1
+
+                if kind == "book":
+                    apply_book(resource, item, categories)
+                else:
+                    apply_video(resource, item, categories)
+
+                # Commit in chunks so hosted free-tier DBs don't time out and
+                # progress is preserved if a deploy restarts.
+                if index % 200 == 0:
+                    db.session.commit()
+                    print(f"Seed progress: {index}/{len(items)}")
 
         db.session.commit()
 
