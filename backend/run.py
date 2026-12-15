@@ -54,17 +54,19 @@ def _run_seed_once(app):
 
 
 def _maybe_seed_on_start(app):
-    """Seed automatically when the catalogue is empty."""
+    """Seed automatically when the catalogue is empty or clearly incomplete."""
     def worker():
         with app.app_context():
             try:
                 from models import Resource
                 db.create_all()
-                if Resource.query.count() == 0:
+                count = Resource.query.count()
+                # < 1000 means empty or a partial/interrupted hosted seed.
+                if count < 1000:
                     _run_seed_once(app)
                 else:
                     _seed_state["status"] = "skipped"
-                    _seed_state["message"] = "resources already present"
+                    _seed_state["message"] = f"resources already present ({count})"
             except Exception as exc:
                 _seed_state["status"] = "error"
                 _seed_state["message"] = f"startup-check: {exc}"[:2000]
@@ -218,7 +220,7 @@ def create_app(config_object=Config):
 
         return send_from_directory(frontend_dist, "index.html")
 
-    # Auto-seed on hosted deployments when the DB is empty.
+    # Auto-seed on hosted deployments when the DB is empty/partially seeded.
     if os.getenv("AUTO_SEED_ON_START", "true").lower() in {"1", "true", "yes"}:
         _maybe_seed_on_start(app)
 
