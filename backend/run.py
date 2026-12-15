@@ -36,7 +36,7 @@ def _run_seed_once(app):
             cwd=Path(__file__).resolve().parent,
             capture_output=True,
             text=True,
-            timeout=900,
+            timeout=21600,
             env=env,
         )
         output = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
