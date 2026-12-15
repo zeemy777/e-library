@@ -1,4 +1,7 @@
 import os
+import subprocess
+import sys
+import threading
 
 from flask import Flask, jsonify, send_from_directory
 from flask_cors import CORS
@@ -15,6 +18,59 @@ from admin import admin_bp
 from favorites import favorites_bp
 from loans import loans_bp
 from reviews import reviews_bp
+
+
+_seed_state = {"status": "not-started", "message": ""}
+
+
+def _run_seed_once(app):
+    """Run the idempotent seed in the background and record the outcome."""
+    if _seed_state["status"] == "running":
+        return
+    _seed_state["status"] = "running"
+    try:
+        env = os.environ.copy()
+        env["AUTO_SEED_ON_START"] = "false"
+        result = subprocess.run(
+            [sys.executable, "seed_library.py"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            env=env,
+        )
+        output = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
+        # Keep the status small and secret-free.
+        tail = "\n".join(output.splitlines()[-20:])
+        if result.returncode == 0:
+            _seed_state["status"] = "ok"
+            _seed_state["message"] = tail[-2000:]
+        else:
+            _seed_state["status"] = "error"
+            _seed_state["message"] = f"exit={result.returncode}\n{tail[-2000:]}"
+    except Exception as exc:
+        _seed_state["status"] = "error"
+        _seed_state["message"] = str(exc)[:2000]
+
+
+def _maybe_seed_on_start(app):
+    """Seed automatically when the catalogue is empty."""
+    def worker():
+        with app.app_context():
+            try:
+                from models import Resource
+                db.create_all()
+                if Resource.query.count() == 0:
+                    _run_seed_once(app)
+                else:
+                    _seed_state["status"] = "skipped"
+                    _seed_state["message"] = "resources already present"
+            except Exception as exc:
+                _seed_state["status"] = "error"
+                _seed_state["message"] = f"startup-check: {exc}"[:2000]
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
 
 
 def create_app(config_object=Config):
@@ -105,6 +161,20 @@ def create_app(config_object=Config):
                 "message": "Could not connect to MySQL."
             }), 500
 
+    # Read-only seed status (no secrets) to help diagnose hosted startup.
+    @app.route("/api/seed-status", methods=["GET"])
+    def seed_status():
+        try:
+            from models import Resource, Category, User
+            counts = {
+                "resources": Resource.query.count(),
+                "categories": Category.query.count(),
+                "users": User.query.count(),
+            }
+        except Exception as exc:
+            counts = {"error": str(exc)[:300]}
+        return jsonify({"status": "success", "seed": dict(_seed_state), "counts": counts})
+
     # Serve the production React build so the whole site runs
     # from this one Flask server (no separate Vite dev server).
     frontend_dist = Config.FRONTEND_DIST
@@ -126,6 +196,10 @@ def create_app(config_object=Config):
             return send_from_directory(frontend_dist, path)
 
         return send_from_directory(frontend_dist, "index.html")
+
+    # Auto-seed on hosted deployments when the DB is empty.
+    if os.getenv("AUTO_SEED_ON_START", "true").lower() in {"1", "true", "yes"}:
+        _maybe_seed_on_start(app)
 
     return app
 
