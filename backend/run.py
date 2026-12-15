@@ -175,6 +175,27 @@ def create_app(config_object=Config):
             counts = {"error": str(exc)[:300]}
         return jsonify({"status": "success", "seed": dict(_seed_state), "counts": counts})
 
+    # One-time hosted bootstrap: trigger seeding only when the catalogue is empty.
+    @app.route("/api/seed-run", methods=["POST"])
+    def seed_run():
+        try:
+            from models import Resource
+            if Resource.query.count() > 0:
+                return jsonify({
+                    "status": "success",
+                    "message": "Catalogue already populated.",
+                    "seed": dict(_seed_state),
+                })
+        except Exception as exc:
+            return jsonify({"status": "error", "message": str(exc)[:300]}), 500
+
+        if _seed_state["status"] == "running":
+            return jsonify({"status": "success", "message": "Seed already running.", "seed": dict(_seed_state)})
+
+        thread = threading.Thread(target=lambda: _run_seed_once(app), daemon=True)
+        thread.start()
+        return jsonify({"status": "success", "message": "Seed started.", "seed": dict(_seed_state)})
+
     # Serve the production React build so the whole site runs
     # from this one Flask server (no separate Vite dev server).
     frontend_dist = Config.FRONTEND_DIST
